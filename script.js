@@ -114,15 +114,24 @@ function mwtIsComplete(entry) { return !!(entry && entry.completed); }
 
 function parseDate(str) {
   if (!str || !str.trim()) return null;
-  const d = new Date(str);
-  if (!isNaN(d)) return d;
-  const months = {Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11};
-  const parts = str.trim().split(/[\s\-\/]+/);
-  if (parts.length === 3) {
-    const m = months[parts[1]];
-    if (m !== undefined) return new Date(parseInt(parts[2]), m, parseInt(parts[0]));
+  const s = str.trim();
+  // UK numeric dates first (DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY). new Date() would
+  // read these the American way (08/01/2027 -> 1 Aug 2027) or reject them (15/01/2026).
+  const num = s.match(/^(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2}|\d{4})$/);
+  if (num) {
+    const day = parseInt(num[1], 10), mon = parseInt(num[2], 10) - 1;
+    let yr = parseInt(num[3], 10); if (yr < 100) yr += 2000;
+    const d = new Date(yr, mon, day);
+    return (d.getMonth() === mon && d.getDate() === day) ? d : null;
   }
-  return null;
+  const months = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+  const parts = s.split(/[\s\-\/]+/);
+  if (parts.length === 3) {
+    const m = months[parts[1].slice(0,3).toLowerCase()];
+    if (m !== undefined) return new Date(parseInt(parts[2], 10), m, parseInt(parts[0], 10));
+  }
+  const d = new Date(s);
+  return isNaN(d) ? null : d;
 }
 
 function getWeekStart(date) {
@@ -1003,22 +1012,21 @@ async function addLearner() {
 
 // ── TIMETABLE UPLOAD ───────────────────────
 function extractDatesFromText(text) {
-  const months = { jan:'Jan',feb:'Feb',mar:'Mar',apr:'Apr',may:'May',jun:'Jun',jul:'Jul',aug:'Aug',sep:'Sep',oct:'Oct',nov:'Nov',dec:'Dec',
-    january:'Jan',february:'Feb',march:'Mar',april:'Apr',june:'Jun',july:'Jul',august:'Aug',september:'Sep',october:'Oct',november:'Nov',december:'Dec' };
+  const mnArr = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const dates = [];
   const seen = new Set();
-  const re = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{4})\b/gi;
+  // One pass so dates stay in document order, whichever format each is written in.
+  // Spaces around "/" are allowed because Word often splits a typed date across
+  // several text runs, which become spaces once the XML tags are stripped.
+  const re = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{4})\b|\b(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{4})\b/gi;
   let m;
   while ((m = re.exec(text)) !== null) {
-    const key = `${m[1]}-${m[2]}-${m[3]}`;
-    if (!seen.has(key)) { seen.add(key); dates.push(`${m[1]} ${months[m[2].toLowerCase()]} ${m[3]}`); }
-  }
-  const re2 = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
-  const mnArr = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  while ((m = re2.exec(text)) !== null) {
-    const mon = mnArr[parseInt(m[2]) - 1];
-    const key = `${m[1]}-${m[2]}-${m[3]}`;
-    if (mon && !seen.has(key)) { seen.add(key); dates.push(`${m[1]} ${mon} ${m[3]}`); }
+    let day, mon, yr;
+    if (m[1]) { day = parseInt(m[1], 10); mon = mnArr.find(x => x.toLowerCase() === m[2].slice(0,3).toLowerCase()); yr = m[3]; }
+    else { day = parseInt(m[4], 10); mon = mnArr[parseInt(m[5], 10) - 1]; yr = m[6]; }
+    if (!mon || day < 1 || day > 31) continue;
+    const out = `${day} ${mon} ${yr}`;
+    if (!seen.has(out)) { seen.add(out); dates.push(out); }
   }
   return dates;
 }
